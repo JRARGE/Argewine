@@ -314,7 +314,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
   <!-- TOPBAR -->
   <div class="topbar">
     <div class="topbar-left">
-      <h1><i class="ti ti-wine"></i> Argewine <span style="font-size:11px;font-weight:400;color:var(--text3);vertical-align:middle">v47</span></h1>
+      <h1><i class="ti ti-wine"></i> Argewine <span style="font-size:11px;font-weight:400;color:var(--text3);vertical-align:middle">v48</span></h1>
       <div class="drive-status disconnected" id="drive-status">
         <i class="ti ti-cloud-off"></i> <span id="drive-status-txt">Sin Drive</span>
       </div>
@@ -443,7 +443,7 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
         <div class="row"><label class="lbl" for="o-num">Nº Pedido</label><input type="text" id="o-num" placeholder="#2350 o #2350-2" style="width:120px"><label class="lbl" for="o-trk">Tracking AWB</label><input type="text" id="o-trk" placeholder="886000000000" style="width:160px"></div>
         <div class="row"><label class="lbl" for="o-sale">Venta (USD)</label><input type="number" id="o-sale" placeholder="0.00" step="0.01"><label class="lbl" for="o-cost">Costo prod. (ARS)</label><input type="number" id="o-cost" placeholder="pesos" step="0.01"></div>
         <div class="row"><label class="lbl" for="o-ship">Envío FedEx (ARS)</label><input type="number" id="o-ship" placeholder="pesos" step="0.01"><label class="lbl" for="o-duty">Duties FedEx (ARS)</label><input type="number" id="o-duty" placeholder="pesos" step="0.01"></div>
-        <div class="row"><label class="lbl" for="o-dep">Depósito ($)</label><input type="number" id="o-dep" placeholder="3.25" step="0.01" style="width:90px"><label class="lbl" for="o-notes">Notas</label><input type="text" id="o-notes" placeholder="ej: 2do envío" style="width:155px"></div>
+        <div class="row"><label class="lbl" for="o-bot">Botellas</label><input type="number" id="o-bot" placeholder="6" step="1" min="0" style="width:90px"><label class="lbl" for="o-notes">Notas</label><input type="text" id="o-notes" placeholder="ej: 2do envío" style="width:155px"></div>
         <div class="btn-row">
           <button class="btn primary" onclick="addOrder()"><i class="ti ti-plus"></i> Agregar</button>
           <button class="btn" onclick="clearOrderForm()"><i class="ti ti-x"></i> Limpiar</button>
@@ -775,8 +775,10 @@ textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
           <div class="row"><label class="lbl" for="cfg-fx">1 USD = ARS</label><input type="number" id="cfg-fx" placeholder="1450" style="width:90px"><button class="btn sm" onclick="saveCfg('fx','cfg-fx')">OK</button></div>
         </div>
         <div class="card">
-          <div class="card-title"><i class="ti ti-building-warehouse"></i> Depósito por pedido</div>
-          <div class="row"><label class="lbl" for="cfg-dep">USD/pedido</label><input type="number" id="cfg-dep" placeholder="3.25" step="0.01" style="width:90px"><button class="btn sm" onclick="saveCfg('dep','cfg-dep')">OK</button></div>
+          <div class="card-title"><i class="ti ti-building-warehouse"></i> Depósito por caja</div>
+          <div class="row"><label class="lbl" for="cfg-dep-ars">ARS por caja</label><input type="number" id="cfg-dep-ars" placeholder="5353" step="1" style="width:100px"><button class="btn sm" onclick="saveCfg('dep_ars','cfg-dep-ars')">OK</button></div>
+          <div class="row"><label class="lbl" for="cfg-botcaja">Botellas por caja</label><input type="number" id="cfg-botcaja" placeholder="6" step="1" min="1" style="width:100px"><button class="btn sm" onclick="saveCfg('botcaja','cfg-botcaja')">OK</button></div>
+          <div style="font-size:11px;color:var(--text2);margin-top:4px" id="cfg-dep-info"></div>
         </div>
       </div>
 
@@ -1208,10 +1210,53 @@ function gm(){ if(!S.months[cur]) S.months[cur]={orders:[],expenses:[],fxHist:[]
 //   productCostARS -> ARS (pesos, from cost Excel)
 //   shippingARS    -> ARS (pesos, from FedEx transport invoice)
 //   dutiesARS      -> ARS (pesos, from FedEx duties invoice)
-//   handling   -> USD (deposit, depCost x boxes)
+//   handling   -> YA NO SE USA. El deposito se calcula (ver mas abajo).
 // Everything is displayed in USD using the configured exchange rate.
 function getFx(){ return parseFloat(localStorage.getItem('aw_fx')) || 0; }
 function arsToUsd(ars){ const fx=getFx(); return fx>0 ? (parseFloat(ars)||0)/fx : 0; }
+
+// ===== DEPOSITO: SE COBRA POR CAJA, NO POR PEDIDO =====
+// El deposito cobra por CAJA preparada, y la caja cuesta lo mismo lleve 2, 4 o 6
+// botellas. Las cajas salen solas de la cantidad de botellas: hasta 6 va una, de 7 a
+// 12 van dos, de 13 a 18 tres, y asi. Contra la planilla del deposito de noviembre
+// 2026 la regla acerto en 221 de 223 pedidos y el total dio exacto: 354 cajas.
+//
+// Antes se guardaba un monto FIJO EN USD por pedido (aw_dep) y la importacion del
+// Excel de costos lo escribia igual en todos: los 264 pedidos de noviembre quedaron
+// con 2,70 cada uno, 712,80 en total, cuando la factura real fue de 390 cajas a
+// ARS 5.353 = ARS 2.087.670 (US$1.223). Faltaba el 42%.
+//
+// Dos cambios: la tarifa se guarda EN PESOS, que es como la cobra el deposito y sube
+// con la inflacion, y la cantidad de cajas se deduce de las botellas en vez de
+// asumir una por pedido.
+const BOT_POR_CAJA_DEFAULT = 6;
+
+function botPorCaja(){
+  const v = parseInt(localStorage.getItem('aw_botcaja'),10);
+  return (v>0) ? v : BOT_POR_CAJA_DEFAULT;
+}
+
+// Tarifa por caja en PESOS. Si todavia no se configuro, se deduce de la vieja tarifa
+// en USD para que al actualizar la app ningun numero salte de golpe.
+function tarifaCajaARS(){
+  const ars = parseFloat(localStorage.getItem('aw_dep_ars'));
+  if(ars>0) return ars;
+  const usd = parseFloat(localStorage.getItem('aw_dep'));
+  const fx = getFx();
+  return (usd>0 && fx>0) ? usd*fx : 0;
+}
+
+function cajasDe(o){
+  const b = parseInt(o && o.bottles,10);
+  if(!(b>0)) return 0;
+  return Math.ceil(b/botPorCaja());
+}
+
+function depositoUSD(o){
+  const fx = getFx(), t = tarifaCajaARS();
+  if(!(fx>0) || !(t>0)) return 0;
+  return cajasDe(o)*t/fx;
+}
 
 // Returns all order amounts already converted to USD
 function orderUSD(o){
@@ -1220,7 +1265,7 @@ function orderUSD(o){
     product: arsToUsd(o.productCostARS),               // pesos -> USD
     shipping:arsToUsd(o.shippingARS),                  // pesos -> USD
     duties:  arsToUsd(o.dutiesARS),                    // pesos -> USD
-    deposit: parseFloat(o.handling)||0                 // already USD
+    deposit: depositoUSD(o)                            // cajas x tarifa en pesos
   };
 }
 
@@ -1366,7 +1411,8 @@ function ld(){
   const k=localStorage.getItem('aw_ckey'); if(k) document.getElementById('claude-key').value=k;
   const mdl=localStorage.getItem('aw_model'); if(mdl){ const sel=document.getElementById('claude-model'); if(sel) sel.value=mdl; }
   const fx=localStorage.getItem('aw_fx'); if(fx) document.getElementById('cfg-fx').value=fx;
-  const dep=localStorage.getItem('aw_dep'); if(dep) document.getElementById('cfg-dep').value=dep;
+  const depA=localStorage.getItem('aw_dep_ars'); if(depA) document.getElementById('cfg-dep-ars').value=depA;
+  const bpc=localStorage.getItem('aw_botcaja'); if(bpc) document.getElementById('cfg-botcaja').value=bpc;
   const prv=localStorage.getItem('aw_prov'); if(prv) document.getElementById('cfg-prov').value=prv;
   const dty=localStorage.getItem('aw_duty'); if(dty) document.getElementById('cfg-duty').value=dty;
   const gc=localStorage.getItem('aw_gclient'); if(gc) document.getElementById('gclient-id').value=gc;
@@ -1437,14 +1483,33 @@ function sinEnviar(o){ return !(o.tracking && String(o.tracking).trim()); }
 // reales, 12 botellas cuestan ~1,6 veces lo de 6 y no el doble, y el costo por botella
 // baja de ~$20.900 (4 botellas) a ~$12.600 (16). Por eso se guarda la mediana de cada
 // cantidad y se interpola, en vez de usar un promedio plano por pedido.
-function shippingCurve(){
-  const porBotellas = {};
-  Object.values(S.months||{}).forEach(mes=>{
-    (mes.orders||[]).forEach(o=>{
+// VENTANA DE TIEMPO: antes miraba TODOS los meses juntos y eso subestimaba el mes en
+// curso, porque el envio en pesos sube todos los meses con el dolar oficial. La
+// mediana de un envio de 6 botellas fue ARS 95.220 en octubre 2026 y 128.750 en
+// noviembre: 35% mas. Con 217 envios viejos de 6 botellas en la muestra, los 46 del
+// mes nuevo no movian la mediana, y noviembre quedaba estimado en ARS 36,2 millones
+// contra los 40,7 reales. Ahora arranca por el mes de referencia y solo suma meses
+// anteriores si no junto muestras suficientes.
+const CURVA_MIN_MUESTRAS = 20;
+const CURVA_MAX_MESES = 4;
+
+function shippingCurve(mesRef){
+  const ref = mesRef || cur;
+  const claves = Object.keys(S.months||{}).filter(k=>k<=ref).sort().reverse();
+  const porBotellas = {}, usados = [];
+  let total = 0;
+  for(const k of claves){
+    if(usados.length >= CURVA_MAX_MESES) break;
+    if(usados.length >= 1 && total >= CURVA_MIN_MUESTRAS) break;
+    usados.push(k);
+    ((S.months[k]||{}).orders||[]).forEach(o=>{
       const b = parseInt(o.bottles,10), sh = parseFloat(o.shippingARS);
-      if(b>0 && !isNaN(sh) && sh>0) (porBotellas[b] = porBotellas[b]||[]).push(sh);
+      if(b>0 && !isNaN(sh) && sh>0){
+        (porBotellas[b] = porBotellas[b]||[]).push(sh);
+        total++;
+      }
     });
-  });
+  }
   const med = a => { const c=a.slice().sort((x,y)=>x-y); return c[Math.floor((c.length-1)/2)]; };
   const puntos = Object.keys(porBotellas).map(Number).sort((a,b)=>a-b)
     .map(b => ({ b, ars: med(porBotellas[b]), n: porBotellas[b].length }));
@@ -1455,7 +1520,35 @@ function shippingCurve(){
   // baja al agregar botellas, se fuerza que la curva no decrezca.
   let piso = 0;
   puntos.forEach(p => { if(p.ars < piso) p.ars = piso; else piso = p.ars; });
+
+  // Pendiente marginal (ARS por botella de mas) por minimos cuadrados sobre la misma
+  // ventana. La usa estimarEnvio para los pedidos mas grandes que cualquiera ya
+  // facturado. Va pegada al array para no cambiar las firmas que ya reciben la curva.
+  puntos.pendiente = pendienteARSporBotella(puntos);
+  puntos.meses = usados.slice().sort();
+  puntos.muestras = total;
   return puntos;
+}
+
+// Cuanto sube el envio por cada botella extra. Se calcula como la MEDIANA de las
+// pendientes entre cada par de puntos de la curva (Theil-Sen), no por minimos
+// cuadrados: un solo envio grande tiene mucho peso en una recta de minimos cuadrados
+// y la tira para abajo. Sobre los datos reales de 2026 la diferencia es grande —
+// minimos cuadrados daba ARS 10.702 por botella y la mediana de pendientes 13.628,
+// cuando el marginal verdadero del mes ronda los 15.900.
+function pendienteARSporBotella(puntos){
+  if(!puntos || puntos.length < 2) return 0;
+  const pend = [];
+  for(let i=0;i<puntos.length;i++){
+    for(let j=i+1;j<puntos.length;j++){
+      const db = puntos[j].b - puntos[i].b;
+      if(db>0) pend.push((puntos[j].ars - puntos[i].ars)/db);
+    }
+  }
+  if(!pend.length) return 0;
+  pend.sort((a,b)=>a-b);
+  const m = pend[Math.floor((pend.length-1)/2)];
+  return m>0 ? m : 0;
 }
 
 // Estima el envío para una cantidad de botellas a partir de la curva.
@@ -1468,7 +1561,15 @@ function estimarEnvio(bottles, puntos){
   if(exacto) return exacto.ars;
   const primero = puntos[0], ultimo = puntos[puntos.length-1];
   if(b < primero.b) return primero.ars/primero.b*b;
-  if(b > ultimo.b)  return ultimo.ars/ultimo.b*b;
+  // Arriba del punto mas grande se extrapola con la pendiente marginal, NO con el
+  // costo por botella del ultimo punto: ese punto suele ser un envio grande, que por
+  // botella sale barato (uno de 114 botellas salia 8.303 por botella, menos de la
+  // mitad del marginal real), y un pedido mayorista quedaba estimado a menos de la
+  // mitad de lo que cuesta.
+  if(b > ultimo.b){
+    const pend = (puntos.pendiente>0) ? puntos.pendiente : ultimo.ars/ultimo.b;
+    return ultimo.ars + (b-ultimo.b)*pend;
+  }
   for(let i=0;i<puntos.length-1;i++){
     const a=puntos[i], c=puntos[i+1];
     if(b>a.b && b<c.b) return a.ars + (b-a.b)/(c.b-a.b)*(c.ars-a.ars);
@@ -1841,6 +1942,14 @@ function renderProvision(m, prov, d){
   const fx=getFx();
   const ars=n=>'$'+Math.round(n).toLocaleString('es-AR');
 
+  const depInfo=document.getElementById('cfg-dep-info');
+  if(depInfo){
+    const t=tarifaCajaARS(), fx0=getFx();
+    depInfo.innerHTML = (t>0 && fx0>0)
+      ? 'Cada caja sale <strong>$'+(t/fx0).toFixed(2)+' USD</strong> al cambio $'+fx0.toLocaleString('es-AR')+
+        '. Un pedido de hasta '+botPorCaja()+' botellas lleva 1 caja, de '+(botPorCaja()+1)+' a '+(botPorCaja()*2)+' lleva 2, y así.'
+      : 'Cargá la tarifa en pesos y el tipo de cambio para que se calcule el depósito.';
+  }
   const dutyAuto=document.getElementById('cfg-duty-auto');
   if(dutyAuto){
     dutyAuto.innerHTML = `Usando <strong>$${prov.dutyUSD.toFixed(2)} USD</strong> por envío`+
@@ -2033,6 +2142,14 @@ function renderOrders(){
     const delNum=numRaw.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
     const arsTip=v=>'$'+(parseFloat(v)||0).toLocaleString('es-AR')+' ARS — clic para editar';
 
+    // El deposito no se edita: se calcula con las botellas (cajas x tarifa en pesos).
+    const nCajas = cajasDe(o);
+    const depTip = nCajas
+      ? nCajas+' caja'+(nCajas>1?'s':'')+' de hasta '+botPorCaja()+' botellas x $'+tarifaCajaARS().toLocaleString('es-AR')+' ARS'
+      : 'Cargá las botellas y el depósito se calcula solo';
+    const depCel = '<td data-lbl="Depósito" title="'+depTip+'" style="'+(nCajas?'':'color:var(--text3)')+'">$'+u.deposit.toFixed(2)+
+      (nCajas>1 ? '<span style="font-size:10px;color:var(--text2)"> · '+nCajas+' cajas</span>' : '')+'</td>';
+
     // Celda editable: si es la que se está editando, muestra el input; si no, el valor.
     const cel=(field,lbl,contenido,extra)=>{
       const editando = editingCell && orderKey(editingCell.num)===orderKey(o.num) && editingCell.field===field;
@@ -2053,7 +2170,7 @@ function renderOrders(){
       ${cel('productCostARS','Producto','$'+u.product.toFixed(2),`title="${hasProd?arsTip(o.productCostARS):'Clic para editar'}" style="${!hasProd?'color:var(--text3)':''}"`)}
       ${cel('shippingARS','Envío','$'+u.shipping.toFixed(2),`title="${hasShip?arsTip(o.shippingARS):'Clic para editar'}" style="${!hasShip?'color:var(--text3)':''}"`)}
       ${cel('dutiesARS','Duties','$'+u.duties.toFixed(2),`title="${hasDut?arsTip(o.dutiesARS):'Clic para editar'}" style="${!hasDut?'color:var(--text3)':''}"`)}
-      ${cel('handling','Depósito','$'+u.deposit.toFixed(2),'title="Depósito en USD"')}
+      ${depCel}
       <td data-lbl="Ganancia" style="font-weight:600;color:${pr>=0?'var(--ok)':'var(--err)'}">$${pr.toFixed(2)}</td>
       <td data-lbl="Estado"><span class="dot ${dc}"></span>${sl}</td>
       <td data-lbl="" style="white-space:nowrap"><button class="btn sm" onclick="moveOrderToMonth(${i},'${delNum}')" title="Mover a otro mes" aria-label="Mover el pedido ${attrNum} a otro mes"><i class="ti ti-calendar-share"></i></button> <button class="btn sm danger" onclick="delOrder(${i},'${delNum}')" title="Borrar este pedido" aria-label="Borrar el pedido ${attrNum}"><i class="ti ti-trash"></i></button></td>
@@ -2067,7 +2184,7 @@ function renderOrders(){
 // sin ver el resto de la fila. Ahora la celda se convierte en un input: Enter confirma,
 // Escape cancela y Tab pasa al campo siguiente.
 let editingCell = null;   // {num, field}
-const CELL_ORDER = ['num','tracking','bottles','salePrice','productCostARS','shippingARS','dutiesARS','handling'];
+const CELL_ORDER = ['num','tracking','bottles','salePrice','productCostARS','shippingARS','dutiesARS'];
 
 function beginCell(num, field){
   if(!ORDER_FIELDS[field]) return;
@@ -2317,7 +2434,7 @@ function delSelectedOrders(){
 
 // ===== EDICIÓN DE CUALQUIER CAMPO DEL PEDIDO =====
 // Cada campo se edita EN SU MONEDA NATIVA, que es como se guarda:
-//   salePrice y handling -> USD  |  productCostARS, shippingARS, dutiesARS -> ARS
+//   salePrice -> USD  |  productCostARS, shippingARS, dutiesARS -> ARS
 // La conversión a USD de la tabla la sigue haciendo orderUSD() con el TC configurado,
 // así que editar acá nunca rompe el modelo de monedas.
 const ORDER_FIELDS = {
@@ -2327,8 +2444,7 @@ const ORDER_FIELDS = {
   salePrice:      { label:'precio de venta',    kind:'usd'  },
   productCostARS: { label:'costo de productos', kind:'ars'  },
   shippingARS:    { label:'costo de envío',     kind:'ars'  },
-  dutiesARS:      { label:'duties',             kind:'ars'  },
-  handling:       { label:'depósito',           kind:'usd'  }
+  dutiesARS:      { label:'duties',             kind:'ars'  }
 };
 
 // Valida y escribe un campo del pedido EN SU MONEDA NATIVA. Es el único lugar donde
@@ -2420,22 +2536,21 @@ function addOrder(){
   if(!num){ notify('Ingresá el número de pedido'); return; }
   const dup=gm().orders.find(o=>normalizeOrderNum(o.num)===normalizeOrderNum(num));
   if(dup){ notify('Ya existe el pedido '+dup.num+' en este mes. Editalo en la tabla o usá otro número.'); return; }
-  const dep=document.getElementById('o-dep').value||localStorage.getItem('aw_dep')||'3.25';
   markUndo('agregar el pedido '+num);
   gm().orders.push({
     num, tracking:document.getElementById('o-trk').value.trim(),
+    bottles:document.getElementById('o-bot').value,
     salePrice:document.getElementById('o-sale').value,
     productCostARS:document.getElementById('o-cost').value,
     shippingARS:document.getElementById('o-ship').value,
     dutiesARS:document.getElementById('o-duty').value,
-    handling:dep,
+    handling:'',
     notes:document.getElementById('o-notes').value
   });
   schedSave(); renderOrders(); renderDashboard(); clearOrderForm();
 }
 function clearOrderForm(){
-  ['o-num','o-trk','o-sale','o-cost','o-ship','o-duty','o-notes'].forEach(id=>document.getElementById(id).value='');
-  const dep=localStorage.getItem('aw_dep'); if(dep) document.getElementById('o-dep').value=dep;
+  ['o-num','o-trk','o-bot','o-sale','o-cost','o-ship','o-duty','o-notes'].forEach(id=>document.getElementById(id).value='');
 }
 // Mueve un pedido completo a otro mes, con su venta, sus costos y sus notas.
 // Sirve para los pedidos cobrados en un mes y enviados en otro: se decide en qué
@@ -2626,7 +2741,6 @@ async function processFedex(fileList){
   const loader=document.getElementById('fx-loader');
   loader.classList.add('on');
 
-  const depCost = parseFloat(localStorage.getItem('aw_dep')) || 3.25;
   const m=gm();
   const orderCtx=m.orders.map(o=>`Pedido ${o.num} | Tracking: ${o.tracking||'sin tracking'}`).join('\n');
 
@@ -2724,7 +2838,6 @@ REGLAS FINALES:
           shippingARS: parseFloat(e.shippingChargeARS)||0,
           dutiesARS: parseFloat(e.dutiesChargeARS)||0,
           pieces: parseInt(e.pieces)||0,
-          depositCost: (parseInt(e.pieces)||0) > 0 ? (depCost * (parseInt(e.pieces)||0)) : 0,
           description: e.description||'',
           sourceFile: file.name,
           detectedTitle: parsed.detectedTitle||''
@@ -2825,7 +2938,7 @@ REGLAS FINALES:
       <div class="awb-body">
         ${e.shippingARS?`Envío: $${e.shippingARS.toLocaleString('es-AR')} ARS`:''}
         ${e.dutiesARS?`Impuestos: $${e.dutiesARS.toLocaleString('es-AR')} ARS`:''}
-        ${e.pieces?` | ${e.pieces} cajas → depósito $${e.depositCost.toFixed(2)} USD`:''}
+        ${e.pieces?` | ${e.pieces} cajas`:''}
       </div>
     </div>`;
   }).join('');
@@ -2847,7 +2960,7 @@ function openAwbModal(){
       <div style="font-size:11px;color:var(--text2);margin-bottom:5px">
         ${e.shippingARS?`Envío: $${e.shippingARS.toLocaleString('es-AR')} ARS`:''}
         ${e.dutiesARS?`Impuestos: $${e.dutiesARS.toLocaleString('es-AR')} ARS`:''}
-        ${e.pieces?` | ${e.pieces} cajas → depósito $${e.depositCost.toFixed(2)}`:''}
+        ${e.pieces?` | ${e.pieces} cajas`:''}
         ${e.orderRef?` | Ref: ${e.orderRef}`:''}
       </div>
       <div class="row">
@@ -3249,8 +3362,6 @@ function applyAwbs(){
     // Always accumulate within this batch (replace already zeroed existing values above)
     if(shipARS>0){ order.shippingARS=((parseFloat(order.shippingARS)||0)+shipARS).toFixed(2); totalShip+=shipARS; }
     if(dutARS>0){ order.dutiesARS=((parseFloat(order.dutiesARS)||0)+dutARS).toFixed(2); totalDut+=dutARS; }
-    // Deposit = depCost (USD) * pieces — only from transport invoices that report pieces
-    if(e.pieces>0 && e.depositCost>0){ order.handling=e.depositCost.toFixed(2); }
     applied++;
   });
   if(!m.fxHist) m.fxHist=[];
@@ -3616,7 +3727,6 @@ function onCostSheetChange(newSheetName){
 function processCostRows(rows, sheetInfo){
   if(!rows||!rows.length){ notify('Esa hoja no tiene datos.'); return; }
 
-  const dep = parseFloat(localStorage.getItem('aw_dep')) || 3.25;
   const fx = parseFloat(localStorage.getItem('aw_fx')) || 0;
 
   // Flexible column detection (handles different header spellings)
@@ -3637,7 +3747,7 @@ function processCostRows(rows, sheetInfo){
     const arsRaw = r[costKey] || '';
     if(!num) return;
     const ars = parseCostARS(arsRaw);
-    pendingCSV.push({ num, tracking: trk, productCostARS: ars.toFixed(2), handling: dep.toFixed(2) });
+    pendingCSV.push({ num, tracking: trk, productCostARS: ars.toFixed(2) });
   });
 
   if(!pendingCSV.length){ notify('No se pudieron leer filas válidas. Verificá el formato.'); return; }
@@ -3834,7 +3944,6 @@ function costImportMode(){
 function applyCostCSV(){
   if(!pendingCSV.length) return;
   const m = gm();
-  const dep = parseFloat(localStorage.getItem('aw_dep')) || 3.25;
   const mode = costImportMode();
 
   if(mode === 'wipe'){
@@ -3855,7 +3964,7 @@ function applyCostCSV(){
       productCostARS: r.productCostARS,
       shippingARS: '',
       dutiesARS: '',
-      handling: dep.toFixed(2),
+      handling: '',
       notes: ''
     };
     const hit = findOrderAnywhere(r.num);
